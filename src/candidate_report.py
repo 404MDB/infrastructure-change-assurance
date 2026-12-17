@@ -260,9 +260,11 @@ def main():
         result = subprocess.run(
             ["sudo", "bash", str(ROOT / "scripts" / "test-candidate.sh"),
              args.candidate],
+            input=json.dumps(requirements),
             capture_output=True,
             text=True,
         )
+
     except OSError as error:
         print(f"RUN ERROR: {error}", file=sys.stderr)
         return 2
@@ -274,24 +276,26 @@ def main():
         result.stdout, result.returncode
     )
 
-    service_results, service_errors = parse_service_results(
-        result.stdout, stages
+    service_results, service_errors = parse_required_service_results(
+        result.stdout, stages, requirements
     )
+
     if service_errors:
         decision = "error"
 
     report = {
-        "schema_version": 3,
+        "schema_version": 4,
         "check_type": "candidate_experiment",
         "candidate": args.candidate,
         "candidate_sha256": fingerprint,
+        "requirements": requirements,
         "started_at": started.isoformat(),
         "finished_at": datetime.now(timezone.utc).isoformat(),
         "decision": decision,
         "runner_exit_code": result.returncode,
         "stdout": result.stdout,
         "stderr": result.stderr,
-	"stages": stages,
+        "stages": stages,
         "event_errors": event_errors,
         "service_results": service_results,
         "service_errors": service_errors,

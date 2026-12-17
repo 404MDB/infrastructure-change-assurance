@@ -1,19 +1,21 @@
 # Infrastructure Change Assurance
 
-A project developing dependency-aware configuration validation
-and safe deployment.
+A project developing requirements-driven infrastructure change
+validation through isolated pre-deployment experiments.
 
 ## Current implementation
 
 - Configurable TCP port and HTTP baseline checks.
 - Timestamped JSON baseline reports.
 - Reusable isolated network lab.
-- Candidate validation against required HTTP services on ports 80 and 8080.
+- Candidate validation against configurable HTTP service requirements.
+- Validated JSON configuration for service names, ports, paths,
+  expected HTTP statuses and timeouts.
 - Three HTTP behavior fixtures and one invalid-syntax fixture.
 - Candidate cleanup and service recovery verification after applied changes.
 - JSON reports with structured stage and per-service results.
 - Validation of service evidence against stage outcomes.
-- Seventeen unit tests.
+- Forty-three unit tests.
 - GitHub Actions CI on pushes and pull requests.
 
 ## Environment
@@ -54,8 +56,8 @@ Edit `config/target.json` to configure the target IPv4 address,
 ports, HTTP path, expected status and timeout.
 
 This configuration controls the standalone baseline checker.
-The isolated candidate runner currently uses fixed lab addresses
-and required ports.
+The isolated candidate runner uses a separate requirements
+configuration in `config/requirements.json`.
 
 ### Baseline exit codes
 
@@ -94,6 +96,26 @@ sudo ip netns exec ica-lab python3 -m http.server 8080 --bind 10.200.1.2 --direc
 
 Leave both listeners running while testing from a third terminal.
 
+## Configurable service requirements
+
+The file `config/requirements.json` declares:
+
+- Configuration schema version.
+- Source network namespace and target IPv4 address.
+- Required service names, ports and HTTP paths.
+- Expected HTTP response statuses.
+- Connection and total request timeouts.
+
+The default configuration requires website port 80 and
+internal-api port 8080.
+
+The configuration is validated before the privileged runner starts.
+One validated configuration snapshot is used throughout baseline,
+impact and recovery checks.
+
+The target address and source namespace are restricted to the
+isolated lab.
+
 ## Candidate testing
 
 Run from the repository root as the regular user:
@@ -119,24 +141,25 @@ Only the child firewall runner uses sudo.
 
 These are reviewed lab fixtures, not production firewall configurations.
 
-The allow-http fixture passed the earlier port-80-only check.
+The allow-http fixture passes when only port 80 is required.
 With both services required, it is correctly blocked.
+Both outcomes have been verified using configurable requirements.
 
 ### Experiment stages
 
-1. Check baseline HTTP access to both required services.
+1. Check baseline HTTP access to all declared services.
 2. Validate candidate syntax.
 3. Apply candidate inside ica-lab.
-4. Check both required services while the candidate is active.
+4. Check all declared services while the candidate is active.
 5. Remove the candidate table.
-6. Verify HTTP recovery for both services.
+6. Verify HTTP recovery for all declared services.
 
 An unhealthy baseline or invalid syntax stops the experiment before
 candidate application.
 
 ### Candidate report exit codes
 
-- 0: Both required services preserved; recovery verified.
+- 0: All required services preserved; recovery verified.
 - 1: At least one required service failed; recovery verified.
 - 2: Execution, baseline, syntax or evidence-validation error.
 - 3: Report could not be written.
@@ -147,9 +170,10 @@ their raw exit code is retained in the report.
 
 ## Candidate reports
 
-Candidate reports use schema version 3 and contain:
+Candidate reports use schema version 4 and contain:
 
 - Candidate name and SHA-256 fingerprint.
+- Validated service requirements snapshot.
 - UTC start and finish timestamps.
 - Decision and runner exit code.
 - Structured stage results.
@@ -167,7 +191,8 @@ Stage statuses are `passed`, `failed` or `not_run`.
 Each service result records:
 
 - Phase: baseline, impact or recovery.
-- Destination port.
+- Service name and destination port.
+- HTTP path and expected response status.
 - Passed or failed status.
 - HTTP response status.
 - curl exit code.
@@ -178,12 +203,13 @@ For example, a connection timeout produces curl exit code 28.
 The parser checks required results, duplicate entries, field values
 and agreement between service results and stage outcomes.
 
-A complete experiment contains six service results:
-two ports across baseline, impact and recovery.
+A complete experiment contains three results per required service:
+one each for baseline, impact and recovery.
+The default two-service configuration produces six results.
 
 An early stop can contain fewer results.
 For example, syntax rejection after a healthy baseline records only
-the two baseline service results.
+the baseline results for the declared services.
 
 Reports are saved in `reports/` and excluded from Git.
 The candidate fingerprint supports correlation; it is not an
@@ -195,12 +221,15 @@ authenticity guarantee.
 |---|---|---|
 | allow-http | Port 80 preserved; port 8080 blocked; both recovered | 1 |
 | allow-required-services | Both ports preserved; recovery verified | 0 |
+| block-http | Website blocked; API preserved; both recovered | 1 |
 | invalid-syntax | Syntax rejected before application | 2 |
+| allow-http (website only required) | Website preserved; recovery verified | 0 |
 | Unhealthy baseline safeguard | Candidate not applied | 2 |
 
-The block-http fixture was verified during the earlier
-port-80-only experiment: HTTP failed during application,
-recovered after cleanup, and the wrapper returned exit 1.
+All four candidate fixtures were verified with schema 4 reports.
+An additional experiment verified allow-http with only the
+website declared as required.
+The original requirements were restored after the experiment.
 
 Additional standalone baseline checks were verified by stopping
 and restarting Nginx on debian-server.
@@ -210,7 +239,7 @@ and historical results.
 
 ## Automated tests
 
-Run all 17 unit tests from the repository root:
+Run all 43 unit tests from the repository root:
 
 ```bash
 python3 -m unittest discover -s tests -p 'test_*.py' -v
@@ -228,24 +257,29 @@ The tests cover:
 - Contradictions between service evidence and stage outcomes.
 - Malformed service JSON.
 - Early termination after baseline checks.
+- Invalid requirements and preflight rejection.
+- Configurable service counts and expected HTTP statuses.
+- Service name, port, path and expected-status mismatches.
 
 These tests require no sudo, running HTTP server or network namespaces.
 
 ### Continuous integration
 
-The workflow in `.github/workflows/test.yml` discovers both test files
+The workflow in `.github/workflows/test.yml` discovers all test files
 on pushes and pull requests using Python 3.13.
 
-All 17 tests passed locally and in GitHub Actions.
+All 43 tests passed locally.
+The updated suite is awaiting CI verification.
 
-CI tests the Python reporting logic.
+CI tests the Python configuration and reporting logic.
 Actual firewall experiments run separately in the Debian lab.
 
 ## Current limitations
 
 - TCP port 22 reachability does not verify SSH authentication.
 - HTTP checks do not verify page content or database health.
-- Service requirements are fixed in the runner.
+- Service requirements are manually declared, not automatically discovered.
+- HTTP probes use HEAD requests and do not validate response bodies.
 - The two HTTP listeners simulate required connections; they do not form an actual application dependency.
 - Candidate selection is limited to four reviewed fixtures.
 - Network namespaces share the host kernel and filesystem; they are not a complete security sandbox.
